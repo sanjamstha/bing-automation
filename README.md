@@ -200,7 +200,7 @@ bing-automation/
 
 **`tasks/daily.py`** — Daily Rewards
 - `open_rewards_page(d)` — Tap Rewards card
-- `do_checkin(d)` — Daily streak check-in (outcomes: skipped/attempted/done)
+- `do_checkin(d)` — Daily streak check-in (outcomes: skipped/attempted/done); dismisses the optional “Remind tomorrow” prompt
 - `collect_cards(d, keyword, count, label)` — Click & hold reward cards with recovery
 
 **`tasks/articles.py`** — Article Reading

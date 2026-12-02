@@ -203,6 +203,28 @@ def _in_safe_zone(bounds, geo):
 
 # ── Check-in ───────────────────────────────────────────────────────
 
+def _dismiss_checkin_reminder(d, timeout=5):
+    """Dismiss the optional check-in reminder prompt if it appears."""
+    started = time.monotonic()
+    deadline = started + timeout
+
+    while True:
+        no_thanks = d(text="No thanks")
+        if no_thanks.exists:
+            no_thanks.click()
+            log("  [CHECK-IN] Dismissed reminder prompt via 'No thanks' ✓")
+            remaining_settle = 4 - (time.monotonic() - started)
+            if remaining_settle > 0:
+                time.sleep(remaining_settle)
+            return True
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            log("  [CHECK-IN] No reminder prompt appeared — continuing.")
+            return False
+        time.sleep(min(0.5, remaining))
+
+
 def do_checkin(d):
     """
     Attempts the daily check-in streak.
@@ -253,7 +275,7 @@ def do_checkin(d):
 
     log(f"  Clicking check-in vector coordinate target: ({cx}, {cy})...")
     d.click(cx, cy)
-    time.sleep(4)  # Wait for check-in registration
+    _dismiss_checkin_reminder(d)
 
     if not d(text=TEXT_CHECKIN).exists:
         return "SUCCESS ✓"
