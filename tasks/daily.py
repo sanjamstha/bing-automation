@@ -178,6 +178,18 @@ def _scroll_down_one(d):
     time.sleep(1.8)
 
 
+def _scroll_up_one(d):
+    geo   = _get_geometry(d)
+    x     = geo["cx"]          + random.randint(-int(geo["w"] * 0.13), int(geo["w"] * 0.13))
+    start = geo["swipe_end"]   + random.randint(-int(geo["h"] * 0.04), int(geo["h"] * 0.04))
+    end   = geo["swipe_start"] + random.randint(-int(geo["h"] * 0.04), int(geo["h"] * 0.04))
+    try:
+        d.swipe(x, start, x, end, 0.35)
+    except Exception as e:
+        log(f"  [WARN] Swipe failed: {e.__class__.__name__} — skipping scroll.")
+    time.sleep(1.8)
+
+
 def _button_in_safe_zone(bounds, geo):
     cy = (bounds.get("top", 0) + bounds.get("bottom", 0)) / 2
     return geo["safe_top"] < cy < geo["safe_bottom"]
@@ -445,15 +457,20 @@ def _parse_search_earn(d):
                 log(f"  'Search to earn' parsed: {y_value} pts limit ✓")
                 return y_value
             else:
-                log("  'Search to earn' found but outside safe zone — scrolling into view...")
+                center_y = (bounds.get("top", 0) + bounds.get("bottom", 0)) / 2
+                if center_y < geo["safe_top"]:
+                    log("  'Search to earn' is above the safe zone — scrolling up to bring it down...")
+                    _scroll_up_one(d)
+                else:
+                    log("  'Search to earn' is below the safe zone — scrolling down to bring it up...")
+                    _scroll_down_one(d)
         else:
             done_row = d(textContains=SEARCH_TO_EARN_DESC)
             if done_row.exists and not done_row.info.get("clickable", True):
                 log("  'Search to earn' completed row found — already done today ✓")
                 return DONE
             log(f"  'Search to earn' not visible — scrolling (attempt {attempt}/{MAX_SCROLL_ATTEMPTS})...")
-
-        _scroll_down_one(d)
+            _scroll_down_one(d)
 
     # Final last-chance scan
     row = d(descriptionContains=SEARCH_TO_EARN_DESC)
