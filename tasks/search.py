@@ -34,12 +34,19 @@ Max one recovery per run — cannot loop infinitely.
 
 import time
 import random
+import os
+from datetime import datetime
 
 from config import (
     BING_PACKAGE,
-    SEARCH_OVERLAY_ID,
-    SEARCH_INPUT_ID,
     SEARCH_ACTION_BACK,
+    SEARCH_OVERLAY_IDS,
+    SEARCH_INPUT_IDS,
+    SEARCH_INPUT_CLASS,
+    SEARCH_OVERLAY_ACTIVITY,
+    SEARCH_BACK_DESC,
+    SEARCH_CLOSE_MAX_PRESSES,
+    SEARCH_CLOSE_STEP_WAIT,
     SEARCH_TO_EARN_DESC,
     SEARCH_HOLD_MIN,
     SEARCH_HOLD_MAX,
@@ -124,26 +131,109 @@ def _navigate_to_rewards(d):
 
 # ── Search overlay helpers ─────────────────────────────────────────
 
+def _find_search_input(d):
+    """Find the search input using old IDs first, then the Compose fallback."""
+    for input_id in SEARCH_INPUT_IDS:
+        sel = d(resourceId=input_id)
+        if sel.exists:
+            return sel
+
+    sel = d(className=SEARCH_INPUT_CLASS, packageName=BING_PACKAGE)
+    if sel.exists:
+        return sel
+    return None
+
+
 def _on_search_overlay(d):
     """Returns True if the search overlay is currently open."""
-    return (
-        d(resourceId=SEARCH_OVERLAY_ID).exists
-        or d(resourceId=SEARCH_INPUT_ID).exists
-    )
+    for overlay_id in SEARCH_OVERLAY_IDS:
+        if d(resourceId=overlay_id).exists:
+            return True
+    for input_id in SEARCH_INPUT_IDS:
+        if d(resourceId=input_id).exists:
+            return True
+    return _find_search_input(d) is not None
 
 
 def _close_search_overlay(d):
-    """
-    Closes the search overlay via the action_back button if present,
-    falls back to system back key. Waits for overlay to dismiss.
-    """
+    """Close the ZeroQuery overlay without pressing Back after it is gone."""
     log("  [RECOVER] Closing search overlay before recovery...")
-    btn = d(resourceId=SEARCH_ACTION_BACK)
-    if btn.exists:
-        btn.click()
-    else:
-        d.press("back")
-    time.sleep(2.5)
+    for attempt in range(1, SEARCH_CLOSE_MAX_PRESSES + 1):
+        try:
+            activity = d.app_current().get("activity", "")
+        except Exception:
+            activity = ""
+
+        if SEARCH_OVERLAY_ACTIVITY not in activity and not _on_search_overlay(d):
+            log("  [RECOVER] Search overlay is gone ✓")
+            return True
+
+        back = d(description=SEARCH_BACK_DESC)
+        if back.exists:
+            try:
+                parent = back.parent()
+                if parent.exists:
+                    parent.click()
+                else:
+                    back.click()
+            except Exception:
+                try:
+                    back.click()
+                except Exception:
+                    d.press("back")
+        else:
+            action_back = d(resourceId=SEARCH_ACTION_BACK)
+            if action_back.exists:
+                action_back.click()
+            else:
+                d.press("back")
+
+        log(f"  [RECOVER] Overlay close attempt {attempt}/{SEARCH_CLOSE_MAX_PRESSES}...")
+        time.sleep(SEARCH_CLOSE_STEP_WAIT)
+
+    if not _on_search_overlay(d):
+        log("  [RECOVER] Search overlay is gone ✓")
+        return True
+    log("  [FAIL] Search overlay still open after max close attempts.")
+    return False
+
+
+def _return_home(d):
+    """Close an open search overlay, then return to the Bing home screen."""
+    try:
+        activity = d.app_current().get("activity", "")
+    except Exception:
+        activity = ""
+    if SEARCH_OVERLAY_ACTIVITY in activity or _on_search_overlay(d):
+        _close_search_overlay(d)
+    go_back_to_home(d)
+
+
+def _dump_debug(d, tag):
+    """Save non-fatal app diagnostics for search failures."""
+    try:
+        stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        try:
+            current = d.app_current()
+            log(f"  [DEBUG] app_current(): package={current.get('package', '')} "
+                f"activity={current.get('activity', '')}")
+        except Exception as e:
+            log(f"  [DEBUG] app_current() failed: {e.__class__.__name__}")
+
+        os.makedirs("bing-logs", exist_ok=True)
+        base = os.path.join("bing-logs", f"{stamp}-{tag}")
+        try:
+            xml = d.dump_hierarchy()
+            with open(base + ".xml", "w", encoding="utf-8") as f:
+                f.write(xml)
+        except Exception as e:
+            log(f"  [DEBUG] Hierarchy dump failed: {e.__class__.__name__}")
+        try:
+            d.screenshot(base + ".png")
+        except Exception as e:
+            log(f"  [DEBUG] Screenshot failed: {e.__class__.__name__}")
+    except Exception:
+        return
 
 
 # ── Search to earn section ─────────────────────────────────────────
@@ -271,11 +361,12 @@ def _wait_for_search_overlay(d):
     log(f"  Waiting for search overlay (up to {OVERLAY_TIMEOUT}s)...")
     deadline = time.time() + OVERLAY_TIMEOUT
     while time.time() < deadline:
-        if d(resourceId=SEARCH_OVERLAY_ID).exists:
+        if _on_search_overlay(d):
             log("  Search overlay open ✓")
             return True
         time.sleep(0.8)
     log("  [FAIL] Search overlay did not open within timeout.")
+    _dump_debug(d, "overlay_timeout")
     return False
 
 
@@ -286,17 +377,24 @@ def _do_single_search(d, query):
     Returns True on success, False if the input field is not found.
     """
     log(f"  Typing search query: '{query}'...")
-    search_input = d(resourceId=SEARCH_INPUT_ID)
-    if not search_input.exists:
+    search_input = _find_search_input(d)
+    if search_input is None:
         log("  [FAIL] Search input field not found.")
+        _dump_debug(d, "search_input_not_found")
         return False
+
+    used_fallback = not any(d(resourceId=input_id).exists for input_id in SEARCH_INPUT_IDS)
+    if used_fallback:
+        log("  [SEARCH] Input selector: fallback UI (android.widget.EditText)")
+    else:
+        log("  [SEARCH] Input selector: old UI")
 
     search_input.click()
     search_input.clear_text()
     search_input.set_text(query)
     time.sleep(0.5)
 
-    # Verify text was actually entered — retry set_text once if mismatch
+    # Probe confirmed get_text() is reliable for the Compose input.
     actual = search_input.get_text()
     if actual != query:
         log(f"  [WARN] Text mismatch (got '{actual}') — retrying set_text...")
@@ -368,7 +466,7 @@ def _recover_to_search_earn(d):
     # Branch B — inside Bing but wrong room
     if BING_PACKAGE in package:
         log("  [RECOVER] Wrong room inside Bing — navigating back to home screen...")
-        go_back_to_home(d)
+        _return_home(d)
         if ensure_home_screen(d) and _navigate_to_rewards(d):
             log("  [RECOVER] Back on Rewards page — scrolling to 'Search to earn'...")
             found, _, status = _scroll_to_search_earn(d)
@@ -490,7 +588,7 @@ def run(d, search_earn_y=None):
 
         if search_earn_y is DONE:
             log(" Search to Earn already completed today (confirmed by daily) — skipping.")
-            go_back_to_home(d)
+            _return_home(d)
             return {"search_count": 0, "target_count": 0}
 
         # int — already on Rewards page, row is active
@@ -501,24 +599,24 @@ def run(d, search_earn_y=None):
         if not found:
             if status == "done":
                 log(" 'Search to earn' completed — skipping.")
-                go_back_to_home(d)
+                _return_home(d)
                 return {"search_count": 0, "target_count": 0}
             # exhausted — try recovery once
             log("  [RECOVER] Scroll exhausted on fast path — attempting recovery...")
             if not _recover_to_search_earn(d):
                 log("[ABORT] Could not locate 'Search to earn' after recovery.")
-                go_back_to_home(d)
+                _return_home(d)
                 return {"search_count": 0, "target_count": 0}
             found, y_value, status = _scroll_to_search_earn(d)
             if not found:
                 log("[ABORT] Still could not locate 'Search to earn' after recovery.")
-                go_back_to_home(d)
+                _return_home(d)
                 return {"search_count": 0, "target_count": 0}
 
         log(" [2/2] Running search loop...")
         result = _run_search_loop(d, y_value)
         log(" Returning to home screen...")
-        go_back_to_home(d)
+        _return_home(d)
         return result
 
     # ── Fallback path: daily.run() failed — open rewards page ourselves ─
@@ -546,25 +644,25 @@ def run(d, search_earn_y=None):
 
     if not found:
         if status == "done":
-            go_back_to_home(d)
+            _return_home(d)
             return {"search_count": 0, "target_count": 0}
 
         log("  [RECOVER] Scroll exhausted — running location check and recovery...")
         if not _recover_to_search_earn(d):
             log("[ABORT] Could not locate 'Search to earn' after recovery.")
-            go_back_to_home(d)
+            _return_home(d)
             return {"search_count": 0, "target_count": 0}
 
         found, y_value, status = _scroll_to_search_earn(d)
         if not found:
             log("[ABORT] Still could not locate 'Search to earn' after recovery.")
-            go_back_to_home(d)
+            _return_home(d)
             return {"search_count": 0, "target_count": 0}
 
     log(" [4/4] Running search loop...")
     result = _run_search_loop(d, y_value)
     log(" Returning to home screen...")
-    go_back_to_home(d)
+    _return_home(d)
     return result
 
 

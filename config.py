@@ -58,6 +58,20 @@ SEARCH_INPUT_ID     = "com.microsoft.bing:id/input"            # EditText to typ
 SEARCH_ACTION_BACK  = "com.microsoft.bing:id/action_back"      # close button on overlay
 SEARCH_TO_EARN_DESC = "Search to earn"                         # descriptionContains selector
 
+# ── Search overlay: primary (old UI) selectors, tried first ───────
+SEARCH_OVERLAY_IDS = [SEARCH_OVERLAY_ID]
+SEARCH_INPUT_IDS   = [SEARCH_INPUT_ID]
+
+# ── Search overlay: secondary (new Compose UI) selectors ──────────
+SEARCH_INPUT_CLASS      = "android.widget.EditText"
+SEARCH_HINT_DESC        = "Ask anything"
+SEARCH_OVERLAY_ACTIVITY = "ZeroQueryActivity"
+SEARCH_BACK_DESC        = "Back"
+
+# ── Overlay closing ───────────────────────────────────────────────
+SEARCH_CLOSE_MAX_PRESSES = 3
+SEARCH_CLOSE_STEP_WAIT   = 1.5
+
 # ── Search to Earn timing ────────────────────────────────────────
 SEARCH_HOLD_MIN     = 13     # seconds to hold on results page (min)
 SEARCH_HOLD_MAX     = 23     # seconds to hold on results page (max)
